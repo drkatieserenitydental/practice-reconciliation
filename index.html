@@ -52,6 +52,7 @@ const VENDORS = [
   { name: "Eagle Soft Vyne",                 expectedAmount: 129.00,  chargeDay: 11,   method: "Amex", optional: true },
   { name: "Eagle Soft Patterson",            expectedAmount: null,    chargeDay: null, method: "Amex", optional: true },
   { name: "Extra Space Storage",             expectedAmount: null,    chargeDay: 11,   method: "Amex" },
+  { name: "Hillstone Marketing",             expectedAmount: 300.00,  chargeDay: 6,    method: "Amex", aliases: ["hillstone"] },
   { name: "Sly Broadcast",                   expectedAmount: 8.00,    chargeDay: 12,   method: "Amex" },
   { name: "Optima",                          expectedAmount: 79.00,   chargeDay: 15,   method: "Amex" },
   { name: "IP Quest",                        expectedAmount: 440.00,  chargeDay: 16,   method: "Amex" },
@@ -126,6 +127,7 @@ function App() {
   const [account, setAccount] = useState("BoA");
   const [matches, setMatches] = useState([]);
   const [unmatched, setUnmatched] = useState([]);
+  const [ordering, setOrdering] = useState([]);
   const [missing, setMissing] = useState([]);
   const [error, setError] = useState(null);
   const [sheetsToken, setSheetsToken] = useState("");
@@ -447,8 +449,11 @@ function App() {
       return tx;
     });
 
+    // Keywords that classify unrecognized transactions as supply ordering
+    const ORDERING_KEYWORDS = ["net32", "amazon", "salvin", "frontier", "edge endo", "ultradent", "biohorizons", "darby"];
+
     // Separate matched from unmatched
-    const matched = [], unmatched = [];
+    const matched = [], unmatched = [], ordering = [];
     const matchedNames = new Set();
 
     for (let tx of txns) {
@@ -475,7 +480,14 @@ function App() {
         matched.push({ ...tx, vendor, discrepancies, notes });
         matchedNames.add(tx.vendorMatch);
       } else {
-        unmatched.push(tx);
+        const desc = (tx.description || "").toLowerCase();
+        const isOrdering = ORDERING_KEYWORDS.some(k => desc.includes(k)) ||
+          (desc.includes("patterson") && !desc.includes("eaglesoft") && !desc.includes("eagle soft") && !desc.includes("vyne"));
+        if (isOrdering) {
+          ordering.push(tx);
+        } else {
+          unmatched.push(tx);
+        }
       }
     }
 
@@ -534,8 +546,9 @@ function App() {
 
     setMatches(finalMatched);
     setUnmatched(unmatched);
+    setOrdering(ordering);
     setMissing(miss);
-    const results = { matches: finalMatched, unmatched, missing: miss, account };
+    const results = { matches: finalMatched, unmatched, ordering, missing: miss, account };
     if (account === "BoA") setBoaResults(results);
     else setAmexResults(results);
   }
@@ -629,7 +642,7 @@ function App() {
 
   function buildSection(label, results) {
     if (!results) return [];
-    const { matches: m, unmatched: u, missing: miss } = results;
+    const { matches: m, unmatched: u, ordering: ord = [], missing: miss } = results;
     const disc = m.filter(x => x.discrepancies.length > 0);
     return [
       "", `━━━━ ${label} ━━━━`, "",
@@ -637,6 +650,7 @@ function App() {
       ...m.filter(x => x.discrepancies.length === 0).map(x => `  ${x.vendorMatch.padEnd(35)} ${fmt(x.amount).padStart(12)}   ${x.date}`),
       ...(disc.length > 0 ? ["", "⚠️  DISCREPANCIES", ...disc.map(x => `  ${x.vendorMatch}: ${x.discrepancies.join("; ")}`)] : []),
       ...(miss.length > 0 ? ["", "❌ MISSING", ...miss.map(v => `  ${v.name.padEnd(35)} ${fmt(v.expectedAmount).padStart(12)}`)] : []),
+      ...(ord.length > 0 ? ["", "🛒 ORDERING", ...ord.map(t => `  ${t.description.substring(0, 35).padEnd(35)} ${fmt(t.amount).padStart(12)}   ${t.date}`)] : []),
       ...(u.length > 0 ? ["", "🔍 UNRECOGNIZED", ...u.map(t => `  ${t.description.substring(0, 35).padEnd(35)} ${fmt(t.amount).padStart(12)}   ${t.date}`)] : []),
     ];
   }
@@ -849,7 +863,7 @@ function App() {
                 </div>
               </div>
               {account === "BoA"
-                ? <button onClick={() => { setAccount("Amex"); setFile(null); setMatches([]); setUnmatched([]); setMissing([]); setStep("upload"); }} style={B("#c9b97a", "#0f0f0f")}>Next: Upload Amex Statement →</button>
+                ? <button onClick={() => { setAccount("Amex"); setFile(null); setMatches([]); setUnmatched([]); setOrdering([]); setMissing([]); setStep("upload"); }} style={B("#c9b97a", "#0f0f0f")}>Next: Upload Amex Statement →</button>
                 : <button onClick={() => setStep("sheet")} style={B("#c9b97a", "#0f0f0f")}>Update Google Sheet →</button>
               }
             </div>
@@ -858,6 +872,7 @@ function App() {
                 { label: "Matched", count: matches.length, color: "#4a7c59" },
                 { label: "Discrepancies", count: discrepantCount, color: "#c9a04a" },
                 { label: "Missing", count: missing.length, color: "#c94a4a" },
+                { label: "Ordering", count: ordering.length, color: "#7a5a9a" },
                 { label: "Unrecognized", count: unmatched.length, color: "#4a6a8a" },
               ].map(b => (
                 <div key={b.label} style={{ background: "#1a1a1a", border: `1px solid ${b.color}44`, borderRadius: "6px", padding: "12px 20px", textAlign: "center", flex: 1 }}>
@@ -874,6 +889,11 @@ function App() {
             {missing.length > 0 && (
               <Section title="❌ Missing Charges" color="#c94a4a">
                 {missing.map((v, i) => <Row key={i} label={v.name} amount={fmt(v.expectedAmount)} date={`expected ~${v.chargeDay ?? "?"}`} noteColor="#c94a4a" />)}
+              </Section>
+            )}
+            {ordering.length > 0 && (
+              <Section title="🛒 Ordering" color="#7a5a9a">
+                {ordering.map((t, i) => <Row key={i} label={t.description} amount={fmt(t.amount)} date={t.date} />)}
               </Section>
             )}
             {unmatched.length > 0 && (
@@ -938,7 +958,7 @@ function App() {
               )}
               <button onClick={copyEmail} style={B("#2a2a2a", "#aaa")}>{emailCopied ? "✓ Copied!" : "Copy"}</button>
               <button onClick={() => window.open(`mailto:?subject=Reconciliation ${month}&body=${encodeURIComponent(buildEmail())}`)} style={B("#2a2a2a", "#aaa")}>Open in Mail</button>
-              <button onClick={() => { setStep("upload"); setFile(null); setMatches([]); setUnmatched([]); setMissing([]); setSheetStatus(null); setGmailStatus(null); setBoaResults(null); setAmexResults(null); setAccount("BoA"); }} style={B("#1a1a1a", "#666")}>
+              <button onClick={() => { setStep("upload"); setFile(null); setMatches([]); setUnmatched([]); setOrdering([]); setMissing([]); setSheetStatus(null); setGmailStatus(null); setBoaResults(null); setAmexResults(null); setAccount("BoA"); }} style={B("#1a1a1a", "#666")}>
                 Start New Month
               </button>
             </div>
